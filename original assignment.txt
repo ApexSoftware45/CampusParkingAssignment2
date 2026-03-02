@@ -1,0 +1,211 @@
+Learning Outcomes
+By completing this assignment, you will be able to:
+
+Design and implement a multithreaded server and reason about server organization choices (dispatcher/worker, thread-per-connection, thread pool).
+
+Build a minimal RPC layer (stubs, skeletons, framing, marshalling) on top of TCP sockets.
+
+Add an asynchronous messaging path and evaluate sync vs. async performance trade-offs.
+
+Design and implement a publish/subscribe (pub/sub) system for event delivery, including fan-out and back-pressure handling.
+
+Use a Python virtual environment and produce a reproducible dependency specification (requirements.txt).
+
+Real-World Scenario
+CSULB is piloting “smart” parking. Gate counters and spot sensors stream occupancy updates; students query lots to find a free spot and optionally reserve a space for 5 minutes while driving in. Your team will build:
+
+A concurrent parking server that maintains lot occupancy and reservations.
+
+A minimal RPC interface for mobile/terminal clients.
+
+An async update channel so sensors can push updates and the server can notify subscribers without blocking.
+
+A pub/sub mechanism so many clients can subscribe to lot updates without requiring polling.
+
+Functional Requirements
+A. Multithreaded Parking Server (Ch. 3)
+Implement a TCP server supporting concurrent clients via thread-per-connection or a bounded thread pool. Text protocol (newline-delimited UTF-8):
+
+LOTS -> JSON list of lots {id, capacity, occupied, free}
+
+AVAIL <lotId> -> integer free
+
+RESERVE <lotId> <plate> -> OK | FULL | EXISTS
+
+CANCEL <lotId> <plate> -> OK | NOT_FOUND
+
+PING -> PONG
+
+Constraints
+Keep state in memory; protect shared data with appropriate synchronization.
+
+RESERVE must respect capacity even under concurrent requests.
+
+Document your server organization choice (why threads, pool size, backlog, etc.).
+
+ASCII reference
+   Assignment 2.drawio.png
+B. Minimal RPC Layer (Ch. 4)
+Wrap the same semantics behind a tiny RPC API:
+
+Interface
+getLots() -> List<Lot>
+
+getAvailability(lotId) -> int
+
+reserve(lotId, plate) -> bool
+
+cancel(lotId, plate) -> bool
+
+RPC Requirements
+Framing: length-prefixed messages to prevent sticking.
+
+Wire format: choose JSON, TLV, or msgpack. Define:
+
+Request: {rpcId:uint32, method:str, args:any[]}
+
+Reply: {rpcId, result, error}
+
+Timeouts: client must enforce per-RPC timeout; surface a clear TimeoutError.
+
+Include a brief note on parameter passing (endianness, types) in your README.
+
+RPC path (add to your README)
+Caller → Client Stub → TCP → Server Skeleton → Method → Return → Client Stub → Caller
+C. Asynchronous Messaging Path (Ch. 4)
+Add non-blocking sensor updates and client subscriptions:
+
+Sensors connect on a separate TCP port and send:
+
+UPDATE <lotId> <delta> (e.g., +1 / −1)
+
+Server enqueues updates and applies them in worker threads.
+
+Subscribers may request notifications using a subscription mechanism (see Pub/Sub section).
+
+Ensure push notifications do not block regular RPC request/response flow (use separate connections or a multiplexed, framed stream).
+
+Async reference
+Async Assignment 2.drawio.png
+D. Publish/Subscribe System (Required)
+You must implement a pub/sub system so clients can subscribe to occupancy changes and receive notifications without polling.
+
+D1. Pub/Sub API (via RPC)
+Add these RPC methods:
+
+subscribe(lotId) -> subId
+
+unsubscribe(subId) -> bool
+
+D2. Pub/Sub Events
+When a lot’s free value changes (due to RESERVE, CANCEL, or UPDATE), publish:
+
+EVENT <lotId> <free> <timestamp>
+
+D3. Delivery Constraints
+Pub/sub notifications must be non-blocking with respect to normal RPC handling.
+
+Use one of the following approaches (choose and justify in README):
+
+Separate TCP connection for events (recommended)
+
+Multiplexed framed stream with request/reply + async events
+
+Dedicated notifier thread(s) + per-subscriber outbound queues
+
+D4. Back-Pressure (Required)
+Define a policy for slow subscribers (and document it), such as:
+
+bounded per-subscriber queue; drop oldest
+
+disconnect subscriber after queue overflow
+
+reject new subscriptions when saturated
+
+Non-Functional Requirements
+Correctness under concurrency: no overbooking; reservations expire after 5 minutes (configurable).
+
+Back-pressure: if the server is saturated, apply queueing or reject with a clear error; document your policy.
+
+Logging: minimal structured logs (event type, lotId, plate, timestamp).
+
+Configuration: ports, thread-pool size, and lots/capacities via a small JSON or TOML file.
+
+Environment & Dependency Requirements (New)
+Students must:
+
+Use a Python virtual environment (venv).
+
+Provide a complete requirements.txt 
+
+Include README commands for setup and execution.
+
+Minimum README section must include:
+
+Create venv:
+
+python -m venv .venv
+
+Activate:
+
+macOS/Linux: source .venv/bin/activate
+
+Windows: .venv\Scripts\activate
+
+Install:
+
+pip install -r requirements.txt
+
+Run server + clients.
+
+(If you only use the Python standard library, include a requirements.txt that is present but may be empty, and clearly state “stdlib only”.)
+
+Evaluation & Experiments
+Run load tests from one or more client machines (localhost acceptable):
+
+Sync RPC baseline: 30 seconds each with 1/4/8/16 parallel client workers. Collect throughput (req/s) and latency (median/95th) for AVAIL and RESERVE.
+
+Async + pub/sub stress: enable sensors to send 10 updates/sec/lot while running the same client loads; measure impact on RPC tail latency and pub/sub event delivery behavior (including your back-pressure policy).
+
+Analysis (200–300 words): connect your results to:
+(i) thread scheduling & blocking I/O (Ch. 3)
+(ii) synchronous vs. asynchronous communication trade-offs (Ch. 4)
+(iii) pub/sub fan-out + decoupling + back-pressure (messaging concepts)
+
+Deliverables (zip)
+Source code (Python)
+All .py files for server, RPC client, sensor simulator, and subscriber client.
+
+Documentation (plain text or markdown)
+.md or .txt files:
+
+README.md with build/run steps, framing/marshalling spec, timeout policy, thread model, configuration, pub/sub design, and back-pressure policy.
+
+API.md (optional) describing RPC methods and message schemas.
+
+Requirements
+requirements.txt (required)
+
+Include a short README section describing venv creation + installation commands.
+
+Report (PDF)
+A single .pdf (≤ 4 pages) including:
+
+Design: architecture diagrams (ASCII allowed), server model, RPC framing, async channel, pub/sub design.
+
+Evaluation: methodology, plots (throughput & latency), discussion grounded in Ch. 3–4 + pub/sub.
+
+Reliability note: handling sensor disconnects and idempotency.
+
+Pub/sub note: handling slow subscribers/back-pressure.
+
+Individual reflections
+Each team member adds a separate .md or .txt file (≤ 300 words) inside the repo:
+
+what you implemented
+
+a bug you fixed
+
+one design change
+
+File-type rule: Canvas submission must include all .py, .md/.txt, requirements.txt, and the report .pdf.
